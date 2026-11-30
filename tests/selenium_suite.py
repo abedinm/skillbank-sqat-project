@@ -18,7 +18,8 @@ import re
 
 from selenium import webdriver
 from selenium.common.exceptions import (NoAlertPresentException,
-                                        NoSuchElementException, TimeoutException)
+                                        NoSuchElementException, TimeoutException,
+                                        WebDriverException)
 from selenium.webdriver.chrome.options import Options
 from selenium.webdriver.common.by import By
 from selenium.webdriver.support import expected_conditions as EC
@@ -80,6 +81,27 @@ class Ctx:
 # --------------------------------------------------------------------------
 # Browser helpers
 # --------------------------------------------------------------------------
+# ChromeDriver bug 4440: a DOM command sent right after a CDP screenshot can fail
+# with "unhandled inspector error: ... Node with given id does not belong to the
+# document" (or "No node with given id found") although the page has not changed.
+# It hit headless Chrome on the Linux CI runner, always on the first element
+# lookup after a full-page shot. The command succeeds when sent again, so only
+# that error is retried; every other failure is raised as before.
+TRANSIENT_INSPECTOR_ERRORS = ("does not belong to the document",
+                              "No node with given id found")
+
+
+class RetryingChrome(webdriver.Chrome):
+    def execute(self, driver_command, params=None):
+        for attempt in range(3):
+            try:
+                return super().execute(driver_command, params)
+            except WebDriverException as ex:
+                transient = any(text in str(ex) for text in TRANSIENT_INSPECTOR_ERRORS)
+                if not transient or attempt == 2:
+                    raise
+
+
 def start_browser():
     global driver
     opts = Options()
@@ -98,7 +120,7 @@ def start_browser():
         "profile.password_manager_enabled": False,
         "profile.password_manager_leak_detection": False,
     })
-    driver = webdriver.Chrome(options=opts)
+    driver = RetryingChrome(options=opts)
     driver.set_page_load_timeout(30)
 
 
