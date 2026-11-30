@@ -185,6 +185,79 @@ def test_session_cookie_is_httponly_and_samesite():
 
 
 # --------------------------------------------------------------------------
+# Offer validation: bad input gets a message, never a crash or a bad row
+# --------------------------------------------------------------------------
+def errors_in(html):
+    return [m.strip() for m in re.findall(r'<div class="error">(.*?)</div>', html, re.S)]
+
+
+def offer_count():
+    return db_int("SELECT COUNT(*) FROM skillbank.offers;")
+
+
+def valid_offer(**overrides):
+    fields = {"skill_id": skill_id("Calculus"), "title": "Limits made easy",
+              "description": "", "level": "Beginner", "status": "active"}
+    fields.update(overrides)
+    return fields
+
+
+@pytest.mark.parametrize("overrides, message", [
+    ({"level": "Expert"}, "Choose a valid level."),
+    ({"skill_id": 99999}, "Choose a skill."),
+    ({"title": "x" * 151}, "Title must be at most 150 characters."),
+])
+def test_create_offer_rejects_invalid_fields(overrides, message):
+    ayesha = member(AYESHA)
+    before = offer_count()
+    r = ayesha.post("offers/create", valid_offer(**overrides))
+    assert r.status_code == 200 and "Fatal error" not in r.text
+    assert message in errors_in(r.text)
+    assert offer_count() == before
+
+
+def test_create_offer_accepts_a_150_character_title():
+    member(AYESHA).post("offers/create", valid_offer(title="x" * 150))
+    assert offer_id("x" * 150)
+
+
+@pytest.mark.parametrize("overrides, message", [
+    ({"title": "   "}, "Title is required."),
+    ({"level": "Expert"}, "Choose a valid level."),
+    ({"status": "deleted"}, "Choose a valid status."),
+    ({"skill_id": 0}, "Choose a skill."),
+])
+def test_edit_offer_rejects_invalid_fields(overrides, message):
+    oid = offer_id("Learn Python basics")
+    saved = db("SELECT CONCAT_WS('|', skill_id, title, level, status) "
+               "FROM skillbank.offers WHERE id=%d;" % oid)
+    r = member(AYESHA).post("offers/edit?id=%d" % oid, valid_offer(**overrides))
+    assert r.status_code == 200 and "Fatal error" not in r.text
+    assert message in errors_in(r.text)
+    assert db("SELECT CONCAT_WS('|', skill_id, title, level, status) "
+              "FROM skillbank.offers WHERE id=%d;" % oid) == saved
+
+
+def test_edit_offer_with_missing_fields_does_not_crash():
+    oid = offer_id("Learn Python basics")
+    ayesha = member(AYESHA)
+    r = ayesha.post("offers/edit?id=%d" % oid, {"title": "Only a title"})
+    assert "Fatal error" not in r.text and "Warning" not in r.text
+    assert "Choose a skill." in errors_in(r.text)
+    assert offer_id("Learn Python basics") == oid
+
+
+def test_edit_offer_still_saves_valid_changes():
+    oid = offer_id("Learn Python basics")
+    r = member(AYESHA).post("offers/edit?id=%d" % oid,
+                            valid_offer(skill_id=skill_id("Python Programming"),
+                                        title="Python from zero", level="Intermediate"))
+    assert flash(r.text) == "Offer updated."
+    assert db("SELECT CONCAT_WS('|', title, level) FROM skillbank.offers WHERE id=%d;"
+              % oid) == "Python from zero|Intermediate"
+
+
+# --------------------------------------------------------------------------
 # FR-10: the learning wishlist and mutual matches (no Selenium case covers it)
 # --------------------------------------------------------------------------
 def test_wishlist_add_shows_the_skill_once():

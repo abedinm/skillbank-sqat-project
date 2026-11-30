@@ -42,25 +42,49 @@ class OfferController extends Controller
         $this->view('offers/create', ['skills' => Skill::all()]);
     }
 
+    private const LEVELS   = ['Beginner', 'Intermediate', 'Advanced'];
+    private const STATUSES = ['active', 'inactive'];
+    private const TITLE_MAX = 150;   // offers.title is VARCHAR(150)
+
+    // Read and check the offer form. Returns [$fields, $errors]. Every value the
+    // database would reject is caught here, so a bad post gets a message instead
+    // of an uncaught mysqli exception.
+    private function validated($withStatus)
+    {
+        $f = [
+            'skill_id'    => (int)($_POST['skill_id'] ?? 0),
+            'title'       => trim($_POST['title'] ?? ''),
+            'description' => trim($_POST['description'] ?? ''),
+            'level'       => $_POST['level'] ?? 'Beginner',
+            'status'      => $_POST['status'] ?? 'active',
+        ];
+        $errors = [];
+        if (!$f['skill_id'] || !Skill::find($f['skill_id'])) $errors[] = 'Choose a skill.';
+        if ($f['title'] === '') {
+            $errors[] = 'Title is required.';
+        } elseif (mb_strlen($f['title']) > self::TITLE_MAX) {
+            $errors[] = 'Title must be at most ' . self::TITLE_MAX . ' characters.';
+        }
+        if (!in_array($f['level'], self::LEVELS, true))   $errors[] = 'Choose a valid level.';
+        if ($withStatus && !in_array($f['status'], self::STATUSES, true)) {
+            $errors[] = 'Choose a valid status.';
+        }
+        return [$f, $errors];
+    }
+
     // POST /offers/create
     public function store()
     {
         require_login();
         verify_csrf();
         $me = current_user();
-        $errors = [];
-        $skillId = (int)($_POST['skill_id'] ?? 0);
-        $title   = trim($_POST['title'] ?? '');
-
-        if (!$skillId)    $errors[] = 'Choose a skill.';
-        if ($title === '') $errors[] = 'Title is required.';
+        [$f, $errors] = $this->validated(false);
 
         if ($errors) {
             $this->view('offers/create', ['skills' => Skill::all(), 'errors' => $errors]);
             return;
         }
-        Offer::create($me['id'], $skillId, $title,
-            trim($_POST['description'] ?? ''), $_POST['level'] ?? 'Beginner');
+        Offer::create($me['id'], $f['skill_id'], $f['title'], $f['description'], $f['level']);
         set_flash('Offer created.');
         redirect('dashboard');
     }
@@ -85,12 +109,20 @@ class OfferController extends Controller
         verify_csrf();
         $me = current_user();
         $id = (int)($_GET['id'] ?? 0);
-        if (!Offer::findOwned($id, $me['id'])) {
+        $offer = Offer::findOwned($id, $me['id']);
+        if (!$offer) {
             set_flash('Offer not found or not yours.');
             redirect('dashboard');
         }
-        Offer::update($id, $me['id'], (int)$_POST['skill_id'], trim($_POST['title']),
-            trim($_POST['description']), $_POST['level'], $_POST['status']);
+        [$f, $errors] = $this->validated(true);
+        if ($errors) {
+            // Re-show the form with what was typed, not the saved values.
+            $this->view('offers/edit', ['offer' => array_merge($offer, $f),
+                                        'skills' => Skill::all(), 'errors' => $errors]);
+            return;
+        }
+        Offer::update($id, $me['id'], $f['skill_id'], $f['title'],
+            $f['description'], $f['level'], $f['status']);
         set_flash('Offer updated.');
         redirect('dashboard');
     }

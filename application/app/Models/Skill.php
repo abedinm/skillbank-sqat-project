@@ -6,6 +6,11 @@ class Skill
         return Database::rows("SELECT * FROM skills ORDER BY category, name");
     }
 
+    public static function find($id)
+    {
+        return Database::row("SELECT * FROM skills WHERE id = ?", [$id]);
+    }
+
     public static function create($name, $category)
     {
         Database::run("INSERT INTO skills (name, category) VALUES (?, ?)", [$name, $category]);
