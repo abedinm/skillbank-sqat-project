@@ -1362,8 +1362,12 @@ def main():
                 "shots": ctx.shots,
             })
             line = "%-2d %-11s %-4s %s" % (index, meta["id"], status, meta["title"])
+            if status == "Fail":
+                # Say why on the console and in run_log.txt, not only in results.json,
+                # so a failed CI run can be read straight from its log.
+                line += "\n   reason: %s" % (note or "assertion failed with no message")
             log.append(line)
-            print(line)
+            print(line, flush=True)
     finally:
         driver.quit()
 

@@ -80,4 +80,5 @@ jobs:
           path: |
             tests/screenshots/
             tests/run_log.txt
+            tests/results.json
             php-server.log
