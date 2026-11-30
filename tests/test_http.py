@@ -138,6 +138,52 @@ def test_member_cannot_delete_someone_elses_offer():
     assert offer_id("Learn Python basics") == oid
 
 
+def session_cookie(client):
+    return client.http.cookies.get("PHPSESSID")
+
+
+def test_login_issues_a_new_session_id():
+    # Session fixation: an id handed out before login (or planted by an attacker)
+    # must not become the logged-in session.
+    visitor = Client()
+    visitor.get("login")
+    before = session_cookie(visitor)
+    assert before
+    visitor.login(AYESHA)
+    after = session_cookie(visitor)
+    assert after and after != before
+
+    stale = requests.Session()
+    stale.cookies.set("PHPSESSID", before)
+    r = stale.get(BASE + "/dashboard", timeout=15)
+    assert r.url.endswith("/login"), "the pre-login session id still works"
+
+
+def test_register_issues_a_new_session_id():
+    visitor = Client()
+    visitor.get("register")
+    before = session_cookie(visitor)
+    r = visitor.post("register", {"name": "Fix Ation", "email": "fixation@skillbank.test",
+                                  "password": "abcd1234"}, csrf=False)
+    assert "Welcome to SkillBank!" in r.text
+    assert session_cookie(visitor) != before
+
+
+def test_planted_session_id_is_not_adopted():
+    planted = "attackerchosen0123456789abcdef"
+    r = requests.get(BASE + "/login", cookies={"PHPSESSID": planted}, timeout=15)
+    issued = r.cookies.get("PHPSESSID")
+    assert issued and issued != planted
+
+
+def test_session_cookie_is_httponly_and_samesite():
+    r = requests.get(BASE + "/login", timeout=15)
+    header = r.headers.get("Set-Cookie", "")
+    assert "PHPSESSID=" in header
+    assert "httponly" in header.lower()
+    assert "samesite=lax" in header.lower()
+
+
 # --------------------------------------------------------------------------
 # FR-10: the learning wishlist and mutual matches (no Selenium case covers it)
 # --------------------------------------------------------------------------

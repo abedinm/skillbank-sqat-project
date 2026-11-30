@@ -18,6 +18,15 @@ if (PHP_SAPI === 'cli-server') {
     }
 }
 
+// Session cookie hardening: not readable from JavaScript, not sent on cross-site
+// sub-requests, HTTPS-only when the site is served over HTTPS. Strict mode makes
+// PHP refuse session ids it did not issue itself (a planted PHPSESSID).
+ini_set('session.use_strict_mode', '1');
+session_set_cookie_params([
+    'httponly' => true,
+    'samesite' => 'Lax',
+    'secure'   => !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off',
+]);
 session_start();
 
 require APP . '/Core/helpers.php';
