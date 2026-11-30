@@ -29,7 +29,7 @@ jobs:
         run: python -m compileall -q tests tools plan-generator
 
   selenium:
-    name: Selenium suite (40 cases)
+    name: Selenium suite + HTTP tests
     needs: lint
     runs-on: ubuntu-latest
     services:
@@ -58,8 +58,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Install Selenium
-        run: pip install selenium
+      - name: Install test dependencies
+        run: pip install selenium pytest requests
       - name: Start the app
         run: |
           php -S 127.0.0.1:8003 -t application application/index.php > php-server.log 2>&1 &
@@ -72,6 +72,9 @@ jobs:
         run: python tests/reset_db.py
       - name: Run the suite
         run: python tests/selenium_suite.py
+      - name: HTTP regression tests
+        if: success() || failure()
+        run: python -m pytest tests/test_http.py -v
       - name: Upload screenshots and server log
         if: failure()
         uses: actions/upload-artifact@v4

@@ -1,0 +1,220 @@
+"""HTTP-level regression tests for SkillBank (pytest + requests).
+
+These sit beside the 40-case Selenium suite rather than inside it: the Selenium
+suite is the documented deliverable and drives the UI, while these talk to the app
+over plain HTTP. That makes them fast, and lets them cover what a browser cannot
+easily reach: requests without a CSRF token, forged form posts, and branches that
+need the database put into an unusual state first.
+
+The app must be running and the database reachable, exactly as for the Selenium
+suite (see sb_config.py). Every test starts from a freshly reset database.
+
+    pip install pytest requests
+    python -m pytest tests/test_http.py -v
+"""
+import re
+
+import pytest
+import requests
+
+import reset_db
+from sb_config import BASE, mysql
+
+PASSWORD = "password123"
+AYESHA = "ayesha@skillbank.test"   # teaches Python, wants Guitar
+RAHIM = "rahim@skillbank.test"     # teaches Guitar, wants Python
+ADMIN = "admin@skillbank.test"
+
+
+# --------------------------------------------------------------------------
+# Helpers
+# --------------------------------------------------------------------------
+def db(sql):
+    proc = mysql(["-N", "-B", "-e", sql], capture_output=True, text=True)
+    assert proc.returncode == 0, proc.stderr
+    return proc.stdout.strip()
+
+
+def db_int(sql):
+    value = db(sql)
+    return int(value) if value else None
+
+
+def credits_of(email):
+    return db_int("SELECT credits FROM skillbank.users WHERE email='%s';" % email)
+
+
+def offer_id(title):
+    return db_int("SELECT id FROM skillbank.offers WHERE title='%s' LIMIT 1;" % title)
+
+
+def skill_id(name):
+    return db_int("SELECT id FROM skillbank.skills WHERE name='%s';" % name)
+
+
+class Client:
+    """One browser-like visitor: keeps its own cookies and CSRF token."""
+
+    def __init__(self):
+        self.http = requests.Session()
+
+    def get(self, path, **kw):
+        return self.http.get(BASE + "/" + path.lstrip("/"), timeout=15, **kw)
+
+    def post(self, path, data=None, csrf=True, **kw):
+        data = dict(data or {})
+        if csrf:
+            data["csrf"] = self.csrf_token()
+        return self.http.post(BASE + "/" + path.lstrip("/"), data=data, timeout=15, **kw)
+
+    def csrf_token(self):
+        # Any page rendered with the layout for a logged-in user carries the token.
+        html = self.get("dashboard").text
+        m = re.search(r'name="csrf" value="([0-9a-f]+)"', html)
+        assert m, "no CSRF token on the dashboard - not logged in?"
+        return m.group(1)
+
+    def login(self, email, password=PASSWORD):
+        r = self.post("login", {"email": email, "password": password}, csrf=False)
+        assert "Logged in." in r.text, "login failed for %s" % email
+        return self
+
+
+def member(email):
+    return Client().login(email)
+
+
+def flash(html):
+    m = re.search(r'<div class="flash">(.*?)</div>', html, re.S)
+    return m.group(1).strip() if m else ""
+
+
+@pytest.fixture(autouse=True)
+def fresh_db():
+    assert reset_db.main() == 0, "database reset failed"
+
+
+# --------------------------------------------------------------------------
+# Access control and CSRF
+# --------------------------------------------------------------------------
+def test_guest_is_sent_to_login_from_dashboard():
+    r = Client().get("dashboard")
+    assert r.url.endswith("/login")
+    assert flash(r.text) == "Please log in first."
+
+
+def test_member_cannot_open_admin_pages():
+    ayesha = member(AYESHA)
+    for path in ("admin", "admin/skills"):
+        r = ayesha.get(path)
+        assert "Admins only." in r.text, path
+        assert "All users" not in r.text and "Manage skills" not in r.text
+
+
+def test_post_without_csrf_token_is_rejected():
+    ayesha = member(AYESHA)
+    before = db_int("SELECT COUNT(*) FROM skillbank.offers;")
+    r = ayesha.post("offers/create", {"skill_id": skill_id("Guitar"),
+                                      "title": "No token", "level": "Beginner"},
+                    csrf=False)
+    assert r.status_code == 400
+    assert db_int("SELECT COUNT(*) FROM skillbank.offers;") == before
+
+
+def test_member_cannot_update_someone_elses_offer():
+    oid = offer_id("Learn Python basics")          # Ayesha's offer
+    rahim = member(RAHIM)
+    r = rahim.post("offers/edit?id=%d" % oid, {
+        "skill_id": skill_id("Python Programming"), "title": "Hijacked",
+        "description": "", "level": "Beginner", "status": "inactive"})
+    assert flash(r.text) == "Offer not found or not yours."
+    assert db("SELECT CONCAT(title, '|', status) FROM skillbank.offers WHERE id=%d;" % oid) \
+        == "Learn Python basics|active"
+
+
+def test_member_cannot_delete_someone_elses_offer():
+    oid = offer_id("Learn Python basics")
+    member(RAHIM).post("offers/delete", {"id": oid})
+    assert offer_id("Learn Python basics") == oid
+
+
+# --------------------------------------------------------------------------
+# FR-10: the learning wishlist and mutual matches (no Selenium case covers it)
+# --------------------------------------------------------------------------
+def test_wishlist_add_shows_the_skill_once():
+    ayesha = member(AYESHA)
+    sid = skill_id("Calculus")
+    r = ayesha.post("dashboard", {"add_wish": "1", "skill_id": sid})
+    assert flash(r.text) == "Added to your learning wishlist."
+    ayesha.post("dashboard", {"add_wish": "1", "skill_id": sid})   # duplicate is ignored
+    assert db_int("SELECT COUNT(*) FROM skillbank.wishes w JOIN skillbank.users u "
+                  "ON u.id = w.user_id WHERE u.email='%s' AND w.skill_id=%d;"
+                  % (AYESHA, sid)) == 1
+
+
+def test_wishlist_remove_only_touches_own_wishes():
+    rahims_wish = db_int("SELECT w.id FROM skillbank.wishes w JOIN skillbank.users u "
+                         "ON u.id = w.user_id WHERE u.email='%s';" % RAHIM)
+    member(AYESHA).post("dashboard", {"remove_wish": "1", "wish_id": rahims_wish})
+    assert db_int("SELECT COUNT(*) FROM skillbank.wishes WHERE id=%d;" % rahims_wish) == 1
+
+    r = member(RAHIM).post("dashboard", {"remove_wish": "1", "wish_id": rahims_wish})
+    assert flash(r.text) == "Removed from wishlist."
+    assert db_int("SELECT COUNT(*) FROM skillbank.wishes WHERE id=%d;" % rahims_wish) == 0
+
+
+def test_mutual_match_is_suggested_both_ways():
+    # Seed: Ayesha teaches Python and wants Guitar; Rahim the reverse.
+    page = member(AYESHA).get("dashboard").text
+    assert re.search(r"Swap with <strong>Rahim</strong>.*?teach you <strong>Guitar</strong>"
+                     r".*?teach them <strong>Python Programming</strong>", page, re.S)
+    page = member(RAHIM).get("dashboard").text
+    assert "Swap with <strong>Ayesha</strong>" in page
+
+
+def test_mutual_match_disappears_when_the_wish_is_removed():
+    ayesha = member(AYESHA)
+    wish = db_int("SELECT w.id FROM skillbank.wishes w JOIN skillbank.users u "
+                  "ON u.id = w.user_id WHERE u.email='%s';" % AYESHA)
+    r = ayesha.post("dashboard", {"remove_wish": "1", "wish_id": wish})
+    assert "No mutual matches yet." in r.text
+
+
+# --------------------------------------------------------------------------
+# Credit transfer
+# --------------------------------------------------------------------------
+def book_and_accept(learner_email, teacher_email, title):
+    learner, teacher = member(learner_email), member(teacher_email)
+    learner.post("sessions/request", {"offer_id": offer_id(title), "scheduled_at": ""})
+    sid = db_int("SELECT MAX(id) FROM skillbank.sessions;")
+    teacher.post("sessions/action", {"id": sid, "action": "accept"})
+    assert db("SELECT status FROM skillbank.sessions WHERE id=%d;" % sid) == "accepted"
+    return learner, teacher, sid
+
+
+def test_completing_moves_exactly_one_credit_and_writes_the_ledger():
+    _, rahim, sid = book_and_accept(AYESHA, RAHIM, "Acoustic guitar for starters")
+    r = rahim.post("sessions/action", {"id": sid, "action": "complete"})
+    assert flash(r.text) == "Session completed. 1 credit transferred to you."
+    assert (credits_of(AYESHA), credits_of(RAHIM)) == (2, 4)
+    assert db_int("SELECT COUNT(*) FROM skillbank.transactions WHERE session_id=%d;" % sid) == 1
+
+
+def test_complete_is_refused_when_the_learner_has_no_credits():
+    # The branch the README lists as an untested coverage gap: the learner spent
+    # every credit after booking, so completion must not drive them negative.
+    _, rahim, sid = book_and_accept(AYESHA, RAHIM, "Acoustic guitar for starters")
+    db("UPDATE skillbank.users SET credits = 0 WHERE email='%s';" % AYESHA)
+
+    r = rahim.post("sessions/action", {"id": sid, "action": "complete"})
+    assert flash(r.text) == "Cannot complete: the learner has no credits left."
+    assert (credits_of(AYESHA), credits_of(RAHIM)) == (0, 3)
+    assert db("SELECT status FROM skillbank.sessions WHERE id=%d;" % sid) == "accepted"
+    assert db_int("SELECT COUNT(*) FROM skillbank.transactions;") == 0
+
+
+def test_learner_cannot_complete_their_own_session():
+    ayesha, _, sid = book_and_accept(AYESHA, RAHIM, "Acoustic guitar for starters")
+    r = ayesha.post("sessions/action", {"id": sid, "action": "complete"})
+    assert flash(r.text) == "That action is not allowed."
+    assert (credits_of(AYESHA), credits_of(RAHIM)) == (3, 3)
