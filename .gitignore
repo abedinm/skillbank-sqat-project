@@ -3,3 +3,6 @@ __pycache__/
 .env
 *.tmp
 ~$*
+
+# Written by tests/selenium_suite.py on every run (the recorded set lives in screenshots/)
+tests/screenshots/
