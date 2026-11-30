@@ -1,5 +1,7 @@
 # SkillBank — SQAT Project
 
+[![CI](https://github.com/abedinm/skillbank-sqat-project/actions/workflows/ci.yml/badge.svg)](https://github.com/abedinm/skillbank-sqat-project/actions/workflows/ci.yml)
+
 **Minhazul Abedin · 21-44625-1 · AIUB · Software Quality Assurance and Testing, Summer 2025-2026**
 
 A credit-based peer skill exchange, and the software test plan written against it.
@@ -182,6 +184,13 @@ Priority is the **consequence of failure**, not the effort of running the case. 
 a core path or a security boundary — registration, login, the credit transfer, and every
 access-control check. Low means a boundary case, like a password of exactly five
 characters versus exactly six.
+
+### Continuous integration
+
+Every push and pull request runs `.github/workflows/ci.yml`: `php -l` on every PHP
+file, a compile check of the Python tools, then the full 40-case suite in headless
+Chrome against MySQL 8. On failure the run uploads the screenshots, `run_log.txt`
+and the PHP server log as an artifact.
 
 ### Expected result
 

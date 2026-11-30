@@ -1,0 +1,84 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  lint:
+    name: PHP + Python syntax
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          tools: none
+      - name: php -l on every PHP file
+        run: |
+          status=0
+          while IFS= read -r -d '' f; do
+            out=$(php -l "$f" 2>&1) || { echo "$out"; status=1; }
+          done < <(find application -name '*.php' -print0)
+          exit $status
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Compile the Python tools
+        run: python -m compileall -q tests tools plan-generator
+
+  selenium:
+    name: Selenium suite (40 cases)
+    needs: lint
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: root
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -proot"
+          --health-interval=5s --health-timeout=5s --health-retries=20
+    env:
+      SB_DB_HOST: 127.0.0.1
+      SB_DB_PORT: '3306'
+      SB_DB_USER: root
+      SB_DB_PASS: root
+      SB_BASE_URL: http://127.0.0.1:8003
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: mysqli
+          tools: none
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install Selenium
+        run: pip install selenium
+      - name: Start the app
+        run: |
+          php -S 127.0.0.1:8003 -t application application/index.php > php-server.log 2>&1 &
+          for i in $(seq 1 30); do
+            curl -fs -o /dev/null http://127.0.0.1:8003/login && exit 0
+            sleep 1
+          done
+          echo "app did not start"; cat php-server.log; exit 1
+      - name: Reset the database
+        run: python tests/reset_db.py
+      - name: Run the suite
+        run: python tests/selenium_suite.py
+      - name: Upload screenshots and server log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: selenium-output
+          path: |
+            tests/screenshots/
+            tests/run_log.txt
+            tests/results.json
+            php-server.log
