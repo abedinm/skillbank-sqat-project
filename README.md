@@ -116,6 +116,29 @@ pip install selenium mysql-connector-python
 Plus **Google Chrome** and a matching **ChromeDriver** on your `PATH`. Selenium 4.6+
 downloads the driver automatically, so usually you need nothing extra.
 
+### Configuration
+
+`tests/sb_config.py` decides where the tools find the app and the database. The
+defaults match XAMPP; anything else is set with environment variables, never by
+editing code. The `SB_DB_*` names are the same ones the application reads.
+
+| Variable | Default |
+|---|---|
+| `SB_BASE_URL` | `http://localhost:8003` |
+| `SB_MYSQL` | `mysql` or `mariadb` on `PATH`, else `C:\xampp\mysql\bin\mysql.exe` |
+| `SB_DB_HOST` | `localhost` |
+| `SB_DB_PORT` | `3306` |
+| `SB_DB_USER` | `root` |
+| `SB_DB_PASS` | empty |
+
+For example, MariaDB with a root password and the app on another port:
+
+```bash
+export SB_DB_PASS=root SB_BASE_URL=http://127.0.0.1:8043
+php -S 127.0.0.1:8043 -t application application/index.php &
+python tests/reset_db.py && python tests/selenium_suite.py
+```
+
 ### Before every run: reset the database
 
 The suite is only repeatable from a known state. A case that runs after another has spent

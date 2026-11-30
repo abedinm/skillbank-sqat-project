@@ -15,7 +15,6 @@ import base64
 import json
 import os
 import re
-import subprocess
 
 from selenium import webdriver
 from selenium.common.exceptions import (NoAlertPresentException,
@@ -25,10 +24,10 @@ from selenium.webdriver.common.by import By
 from selenium.webdriver.support import expected_conditions as EC
 from selenium.webdriver.support.ui import Select, WebDriverWait
 
-BASE = "http://localhost:8003"
+from sb_config import BASE, mysql
+
 OUT = os.path.dirname(os.path.abspath(__file__))
 SHOTS = os.path.join(OUT, "screenshots")
-MYSQL = r"C:\xampp\mysql\bin\mysql.exe"
 
 DESIGNER = "Minhazul Abedin"
 DESIGN_DATE = "02/08/2026"
@@ -243,8 +242,7 @@ def offer_id(title):
 
 
 def db(sql):
-    proc = subprocess.run([MYSQL, "-u", "root", "-N", "-B", "-e", sql],
-                          capture_output=True, text=True)
+    proc = mysql(["-N", "-B", "-e", sql], capture_output=True, text=True)
     return proc.stdout.strip()
 
 
