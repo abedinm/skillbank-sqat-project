@@ -188,9 +188,9 @@ characters versus exactly six.
 ### Continuous integration
 
 Every push and pull request runs `.github/workflows/ci.yml`: `php -l` on every PHP
-file, a compile check of the Python tools, then the full 40-case suite in headless
-Chrome against MySQL 8. On failure the run uploads the screenshots, `run_log.txt`
-and the PHP server log as an artifact.
+file, a compile check of the Python tools, the full 40-case suite in headless Chrome
+against MySQL 8, then the HTTP regression tests. On failure the run uploads the
+screenshots, `run_log.txt`, `results.json` and the PHP server log as an artifact.
 
 ### Expected result
 
@@ -220,16 +220,32 @@ shorter than the page load. Every fixed sleep in the suite was replaced with an 
 ### Known coverage gaps
 
 Found by tracing the code against the suite while writing the test plan, not by a failing
-test. Both are recorded in the plan rather than left to be discovered:
+test. Both were recorded in the plan rather than left to be discovered:
 
 1. **`SessionController::completeWithTransfer`** refuses to complete a session when the
-   learner holds fewer than one credit. No case exercises that branch. It is reachable in
-   normal use — a member who spends all three starting credits before earning any will hit
-   it.
-2. **FR-10, the wishlist**, has no test case at all. Requirement coverage closed at 9 of
-   10, not 10 of 10.
+   learner holds fewer than one credit. No Selenium case exercises that branch. It is
+   reachable in normal use — a member who spends all three starting credits before
+   earning any will hit it.
+2. **FR-10, the wishlist**, has no Selenium case at all. Requirement coverage in the plan
+   closed at 9 of 10, not 10 of 10.
 
-Closing both needs two cases. Neither is written yet.
+Both are now covered by the HTTP regression tests below
+(`test_complete_is_refused_when_the_learner_has_no_credits` and the four wishlist and
+mutual-match tests). The 40-case suite and the plan document are unchanged.
+
+### HTTP regression tests
+
+`tests/test_http.py` talks to the running app over plain HTTP with `requests`. It is
+fast (about ten seconds) and reaches what the browser suite cannot easily reach: posts
+without a CSRF token, forged forms aimed at another member's data, and branches that
+need the database in an unusual state first. Every test starts from a reset database.
+
+```bash
+pip install pytest requests
+python -m pytest tests/test_http.py -v
+```
+
+It uses the same configuration as the Selenium suite, and CI runs it after the suite.
 
 ---
 
