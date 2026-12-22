@@ -9,13 +9,29 @@ class AuthController extends Controller
     public function register()
     {
         $errors = [];
-        $name     = trim($_POST['name'] ?? '');
-        $email    = trim($_POST['email'] ?? '');
-        $password = $_POST['password'] ?? '';
+        $name     = post_string('name');
+        $email    = post_string('email');
+        $password = post_string('password', false);
 
-        if ($name === '')          $errors[] = 'Name is required.';
-        if ($email === '')         $errors[] = 'Email is required.';
-        if (strlen($password) < 6) $errors[] = 'Password must be at least 6 characters.';
+        // Limits match the column sizes in schema.sql (name 100, email 150); a longer
+        // value would otherwise reach MySQL and end in an uncaught exception.
+        if ($name === '') {
+            $errors[] = 'Name is required.';
+        } elseif (mb_strlen($name) > 100) {
+            $errors[] = 'Name must be at most 100 characters.';
+        }
+        if ($email === '') {
+            $errors[] = 'Email is required.';
+        } elseif (mb_strlen($email) > 150 || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
+            $errors[] = 'Enter a valid email address.';
+        }
+        if (strlen($password) < 6) {
+            $errors[] = 'Password must be at least 6 characters.';
+        } elseif (strlen($password) > 72) {
+            // bcrypt only uses the first 72 bytes, so a longer password would be
+            // silently truncated.
+            $errors[] = 'Password must be at most 72 characters.';
+        }
         if (!$errors && User::emailExists($email)) $errors[] = 'That email is already registered.';
 
         if ($errors) {
@@ -35,8 +51,8 @@ class AuthController extends Controller
 
     public function login()
     {
-        $user = User::findByEmail(trim($_POST['email'] ?? ''));
-        if ($user && password_verify($_POST['password'] ?? '', $user['password_hash'])) {
+        $user = User::findByEmail(post_string('email'));
+        if ($user && password_verify(post_string('password', false), $user['password_hash'])) {
             start_authenticated_session($user['id']);
             set_flash('Logged in.');
             redirect('dashboard');

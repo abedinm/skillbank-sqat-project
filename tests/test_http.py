@@ -258,6 +258,69 @@ def test_edit_offer_still_saves_valid_changes():
 
 
 # --------------------------------------------------------------------------
+# Registration and login input
+# --------------------------------------------------------------------------
+def user_count():
+    return db_int("SELECT COUNT(*) FROM skillbank.users;")
+
+
+def register_with(**fields):
+    data = {"name": "Nora Test", "email": "nora@skillbank.test", "password": "abcd1234"}
+    data.update(fields)
+    return Client().post("register", data, csrf=False)
+
+
+@pytest.mark.parametrize("fields, message", [
+    ({"name": "n" * 101}, "Name must be at most 100 characters."),
+    ({"email": "e" * 150 + "@x.com"}, "Enter a valid email address."),
+    ({"email": "notanemail"}, "Enter a valid email address."),
+    ({"email": "two@@skillbank.test"}, "Enter a valid email address."),
+    ({"password": "p" * 73}, "Password must be at most 72 characters."),
+])
+def test_register_rejects_invalid_fields(fields, message):
+    before = user_count()
+    r = register_with(**fields)
+    assert r.status_code == 200 and "Fatal error" not in r.text
+    assert message in errors_in(r.text)
+    assert user_count() == before
+
+
+def test_register_accepts_the_limits():
+    # 150 characters is the email column size; a valid address that long needs a
+    # local part of at most 64 and domain labels of at most 63.
+    email = "a" * 64 + "@" + "d" * 63 + "." + "e" * 21
+    assert len(email) == 150
+    r = register_with(name="n" * 100, email=email, password="p" * 72)
+    assert "Welcome to SkillBank!" in r.text
+
+
+def test_register_with_all_fields_empty_still_gives_exactly_three_errors():
+    r = register_with(name="", email="", password="")
+    assert errors_in(r.text) == ["Name is required.", "Email is required.",
+                                 "Password must be at least 6 characters."]
+
+
+def test_register_email_is_unique_ignoring_case():
+    r = register_with(email="AYESHA@skillbank.test")
+    assert "That email is already registered." in errors_in(r.text)
+
+
+@pytest.mark.parametrize("path, fields", [
+    ("register", {"name[]": "x", "email": "arr@skillbank.test", "password": "abcd1234"}),
+    ("register", {"name": "Nora", "email[]": "x", "password": "abcd1234"}),
+    ("register", {"name": "Nora", "email": "arr@skillbank.test", "password[]": "x"}),
+    ("login", {"email[]": "x", "password": "abcd1234"}),
+    ("login", {"email": AYESHA, "password[]": "x"}),
+])
+def test_array_valued_fields_are_treated_as_empty_not_a_crash(path, fields):
+    before = user_count()
+    r = Client().post(path, fields, csrf=False)
+    assert "Fatal error" not in r.text and "TypeError" not in r.text
+    assert user_count() == before
+    assert errors_in(r.text), "expected a validation message"
+
+
+# --------------------------------------------------------------------------
 # FR-10: the learning wishlist and mutual matches (no Selenium case covers it)
 # --------------------------------------------------------------------------
 def test_wishlist_add_shows_the_skill_once():
