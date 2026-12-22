@@ -37,3 +37,11 @@ function require_admin()
         redirect('');
     }
 }
+
+// Log a user in on a NEW session id. Keeping the pre-login id would let anyone who
+// planted or saw it (session fixation) ride the authenticated session.
+function start_authenticated_session($userId)
+{
+    session_regenerate_id(true);   // true: delete the old session's data file
+    $_SESSION['user_id'] = $userId;
+}

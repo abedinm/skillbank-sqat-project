@@ -23,7 +23,7 @@ class AuthController extends Controller
             return;
         }
         $id = User::create($name, $email, password_hash($password, PASSWORD_DEFAULT));
-        $_SESSION['user_id'] = $id;
+        start_authenticated_session($id);
         set_flash('Welcome to SkillBank! You start with 3 credits.');
         redirect('dashboard');
     }
@@ -37,7 +37,7 @@ class AuthController extends Controller
     {
         $user = User::findByEmail(trim($_POST['email'] ?? ''));
         if ($user && password_verify($_POST['password'] ?? '', $user['password_hash'])) {
-            $_SESSION['user_id'] = $user['id'];
+            start_authenticated_session($user['id']);
             set_flash('Logged in.');
             redirect('dashboard');
         }
