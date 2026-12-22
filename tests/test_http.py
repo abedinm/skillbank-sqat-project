@@ -363,6 +363,92 @@ def test_mutual_match_disappears_when_the_wish_is_removed():
 
 
 # --------------------------------------------------------------------------
+# Booking requests
+# --------------------------------------------------------------------------
+GUITAR = "Acoustic guitar for starters"       # Rahim's offer; Ayesha is the learner
+
+
+def session_count():
+    return db_int("SELECT COUNT(*) FROM skillbank.sessions;")
+
+
+def request_session(client, title=GUITAR, scheduled_at="", **extra):
+    data = {"offer_id": offer_id(title), "scheduled_at": scheduled_at}
+    data.update(extra)
+    return client.post("sessions/request", data)
+
+
+def test_request_without_a_time_stores_no_time():
+    r = request_session(member(AYESHA))
+    assert flash(r.text) == "Request sent! The teacher will accept it."
+    assert db("SELECT scheduled_at FROM skillbank.sessions ORDER BY id DESC LIMIT 1;") == "NULL"
+
+
+@pytest.mark.parametrize("sent", ["2031-08-10T15:00", "2031-08-10T15:00:30"])
+def test_request_accepts_the_datetime_local_formats(sent):
+    request_session(member(AYESHA), scheduled_at=sent)
+    stored = db("SELECT scheduled_at FROM skillbank.sessions ORDER BY id DESC LIMIT 1;")
+    assert stored == sent.replace("T", " ") + (":00" if sent.count(":") == 1 else "")
+
+
+@pytest.mark.parametrize("bad", ["garbage", "2031-02-31T10:00", "2031-13-01T10:00",
+                                 "2031-08-10", "2031-08-10 15:00", "10:00"])
+def test_request_with_an_invalid_time_is_refused_not_a_crash(bad):
+    before = session_count()
+    r = request_session(member(AYESHA), scheduled_at=bad)
+    assert "Fatal error" not in r.text
+    assert flash(r.text) == "Please choose a valid date and time."
+    assert session_count() == before
+
+
+def test_request_for_an_inactive_offer_is_refused():
+    db("UPDATE skillbank.offers SET status='inactive' WHERE id=%d;" % offer_id(GUITAR))
+    before = session_count()
+    r = request_session(member(AYESHA))
+    assert flash(r.text) == "That offer is not available right now."
+    assert session_count() == before
+
+
+def test_a_second_open_request_for_the_same_offer_is_refused():
+    ayesha = member(AYESHA)
+    request_session(ayesha)
+    r = request_session(ayesha)
+    assert flash(r.text) == "You already have an open request for this offer."
+    assert session_count() == 1
+
+
+def test_an_accepted_request_still_counts_as_open():
+    ayesha, rahim, sid = book_and_accept(AYESHA, RAHIM, GUITAR)
+    r = request_session(ayesha)
+    assert flash(r.text) == "You already have an open request for this offer."
+    assert session_count() == 1
+
+
+def test_a_new_request_is_allowed_after_cancelling_or_completing():
+    ayesha, rahim, sid = book_and_accept(AYESHA, RAHIM, GUITAR)
+    rahim.post("sessions/action", {"id": sid, "action": "complete"})
+    r = request_session(ayesha)
+    assert flash(r.text) == "Request sent! The teacher will accept it."
+    ayesha.post("sessions/action", {"id": db_int("SELECT MAX(id) FROM skillbank.sessions;"),
+                                    "action": "cancel"})
+    r = request_session(ayesha)
+    assert flash(r.text) == "Request sent! The teacher will accept it."
+    assert session_count() == 3
+
+
+def test_another_learner_can_request_the_same_offer():
+    request_session(member(AYESHA))
+    request_session(member(ADMIN))
+    assert session_count() == 2
+
+
+def test_array_valued_offer_id_is_just_offer_not_found():
+    r = member(AYESHA).post("sessions/request", {"offer_id[]": "1", "scheduled_at": ""})
+    assert "Fatal error" not in r.text
+    assert flash(r.text) == "Offer not found."
+
+
+# --------------------------------------------------------------------------
 # Credit transfer
 # --------------------------------------------------------------------------
 def book_and_accept(learner_email, teacher_email, title):
