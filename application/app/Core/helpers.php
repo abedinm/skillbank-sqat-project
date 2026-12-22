@@ -60,5 +60,16 @@ function verify_csrf()
     }
 }
 
+// A POSTed text field as a string. A missing field, or one sent as an array
+// (name[]=x), becomes '' instead of a TypeError in trim() / htmlspecialchars().
+function post_string($key, $trim = true)
+{
+    $v = $_POST[$key] ?? '';
+    if (!is_string($v)) {
+        return '';
+    }
+    return $trim ? trim($v) : $v;
+}
+
 // Re-fill a form field after a validation error.
-function old($key) { return e($_POST[$key] ?? ''); }
+function old($key) { return e(post_string($key, false)); }
