@@ -1,4 +1,5 @@
 <h1>Edit offer</h1>
+<?php foreach (($errors ?? []) as $err): ?><div class="error"><?= e($err) ?></div><?php endforeach; ?>
 <form method="post" action="<?= url('offers/edit?id=' . (int)$offer['id']) ?>" class="form">
   <?= csrf_field() ?>
   <label>Skill
