@@ -204,7 +204,7 @@ If cases fail, the usual causes in order of likelihood:
 4. **Chrome's password manager is stealing focus.** The suite disables it in the driver
    profile; if you have modified that, see the note below.
 
-### Two defects found during development, both in the harness
+### Defects found in the harness
 
 Recorded because a test report listing only successes is not a test report.
 
@@ -216,6 +216,13 @@ Not an application defect — the application was fine and the harness was lying
 **D-02 (major).** One case failed intermittently. A fixed `time.sleep(0.35)` was sometimes
 shorter than the page load. Every fixed sleep in the suite was replaced with an explicit
 `WebDriverWait` on a real condition. The flakiness has not recurred.
+
+**D-03 (minor), found once the suite ran in CI.** On the Linux runner, headless Chrome
+now and then failed the first element lookup after a full-page screenshot with
+`unhandled inspector error: Node with given id does not belong to the document`, and
+the cases that built on that one failed after it. This is ChromeDriver bug 4440, not
+the app: the same command succeeds when sent again. The driver now retries that one
+error (up to three tries); every other failure is reported as before.
 
 ### Known coverage gaps
 
