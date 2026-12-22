@@ -12,6 +12,16 @@ class SessionModel
         return Database::lastId();
     }
 
+    // Is there already a pending or accepted request from this learner for this offer?
+    public static function openBetween($learnerId, $offerId)
+    {
+        return Database::scalar(
+            "SELECT COUNT(*) FROM sessions
+             WHERE learner_id = ? AND offer_id = ? AND status IN ('pending', 'accepted')",
+            [$learnerId, $offerId]
+        ) > 0;
+    }
+
     public static function find($id)
     {
         return Database::row("SELECT * FROM sessions WHERE id = ?", [$id]);

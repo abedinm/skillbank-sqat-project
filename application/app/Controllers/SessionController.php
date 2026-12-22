@@ -7,16 +7,21 @@ class SessionController extends Controller
         require_login();
         verify_csrf();
         $me = current_user();
-        $offer = Offer::find((int)($_POST['offer_id'] ?? 0));
+        $offer = Offer::find((int)post_string('offer_id'));
         if (!$offer) {
             set_flash('Offer not found.');
             redirect('');
         }
-        $scheduled = trim($_POST['scheduled_at'] ?? '');
-        $scheduled = $scheduled !== '' ? str_replace('T', ' ', $scheduled) . ':00' : null;
+        $scheduled = $this->parseScheduledAt(post_string('scheduled_at'));
 
         if ($me['id'] == $offer['teacher_id']) {
             set_flash("You can't book your own offer.");
+        } elseif ($offer['status'] !== 'active') {
+            set_flash('That offer is not available right now.');
+        } elseif ($scheduled === false) {
+            set_flash('Please choose a valid date and time.');
+        } elseif (SessionModel::openBetween($me['id'], $offer['id'])) {
+            set_flash('You already have an open request for this offer.');
         } elseif ($me['credits'] < 1) {
             set_flash('You need at least 1 credit. Teach someone first to earn one.');
         } else {
@@ -24,6 +29,25 @@ class SessionController extends Controller
             set_flash('Request sent! The teacher will accept it.');
         }
         redirect('offer?id=' . $offer['id']);
+    }
+
+    // The <input type="datetime-local"> value ("2026-08-10T15:00", seconds optional)
+    // as a MySQL DATETIME. '' -> null (no preferred time); anything that is not a real
+    // calendar date and time -> false. Without this check MySQL rejected the value and
+    // the request ended in an uncaught exception.
+    private function parseScheduledAt($raw)
+    {
+        if ($raw === '') {
+            return null;
+        }
+        foreach (['Y-m-d\TH:i', 'Y-m-d\TH:i:s'] as $format) {
+            $d = DateTime::createFromFormat($format, $raw);
+            $problems = DateTime::getLastErrors();
+            if ($d && (!$problems || ($problems['warning_count'] == 0 && $problems['error_count'] == 0))) {
+                return $d->format('Y-m-d H:i:s');
+            }
+        }
+        return false;
     }
 
     // POST /sessions/action  -> accept / complete / cancel
